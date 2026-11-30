@@ -11,9 +11,9 @@ from os.path import join
 from RTFDE.exceptions import MalformedRtf, MalformedEncapsulatedRtf
 from RTFDE.deencapsulate import DeEncapsulator
 from tests.test_utils import DATA_BASE_DIR
+from tests.base_test import BaseUnitTest
 
-
-class TestInputValidity(unittest.TestCase):
+class TestInputValidity(BaseUnitTest):
     """ Tests basic valid and invalid inputs."""
 
     def test_valid_rtf_string(self):
@@ -72,26 +72,6 @@ class TestInputValidity(unittest.TestCase):
         self.check_deencapsulate_validity(raw_rtf,
                                           expect_error=MalformedEncapsulatedRtf,
                                           name="rtf with an extra 1")
-
-    def check_deencapsulate_validity(self, data, expect_error=None, name="test"):
-        """Helper to check if a test input raises or doesn't raise an error."""
-        found_error = None
-        try:
-            output = DeEncapsulator(data)
-            output.deencapsulate()
-        except Exception as _e:
-            found_error = _e
-
-        if expect_error is not None:
-            if found_error is None:
-                self.fail("Expected {} but DeEncapsulator finished without error on {}.".format(expect_error, name))
-            if not isinstance(found_error, expect_error):
-                self.fail('Unexpected error {} from DeEncapsulator for {}.'.format(found_error, name))
-        else:
-            if found_error is not None:
-                self.fail('Wrong kind of error {} from DeEncapsulator for {}, expected {}.'
-                      .format(type(found_error), name, expect_error))
-
 
 # just in case somebody calls this file as a script
 if __name__ == '__main__':

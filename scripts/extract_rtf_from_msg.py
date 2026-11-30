@@ -14,7 +14,7 @@
 # FITNESS FOR A PARTICULAR PURPOSE. See the included LICENSE file for details.
 
 import os, sys
-sys.path.append('/home/s2e/code/RTFDE')
+sys.path.append('/home/user/RTFDE')
 
 
 import argparse

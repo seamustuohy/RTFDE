@@ -57,7 +57,9 @@ log = logging.getLogger("RTFDE")
 log.setLevel(logging.DEBUG)
 ```
 
-**Here is an example run on one of the test cases.**
+## Examples:
+### Adding advanced debug logging directly to code.
+**Note: This will not log during unit tests.**
 
 ```
 import logging
@@ -74,6 +76,24 @@ output = RTFDE.DeEncapsulator(rtf)
 output = RTFDE.DeEncapsulator(raw)
 output.deencapsulate()
 ```
+
+### Enabling Advanced Logging in unit tests
+
+Unit tests use custom functions to enable/disable advanced logging when running unit tests.
+
+```
+    def test_generic_unit_test(self):
+        """generic unit test"""
+        # Enable an advanced logger by name
+        self.enable_named_debug_logging("RTFDE.font_decoding")
+        ...
+        print("do stuff")
+        # Disable the advanced logger
+        self.disable_named_debug_logging("RTFDE.font_decoding")
+        print("do other stuff")
+```
+
+
 
 ## Developer Debugging
 

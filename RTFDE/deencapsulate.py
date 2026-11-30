@@ -28,8 +28,9 @@ from RTFDE.utils import encode_escaped_control_chars
 from RTFDE.utils import log_validators, log_transformations, is_logger_on
 from RTFDE.transformers import get_stripped_HTMLRTF_values, DeleteTokensFromTree, strip_binary_objects
 from RTFDE.grammar import make_concise_grammar
-from RTFDE.text_extraction import TextDecoder
 from RTFDE.text_extraction import validate_ansi_cpg
+from RTFDE.codecs import register_bestfit_codecs
+from RTFDE.text_extraction import get_parsed_font_table, build_hexarray_codec_map, prep_unicode, RTFTextTransformer
 
 # For catching exceptions
 from RTFDE.exceptions import NotEncapsulatedRtf, MalformedEncapsulatedRtf, MalformedRtf
@@ -108,6 +109,7 @@ Once you have loaded in the raw rtf this function will set the properties contai
         if len(found_binary) > 0:
             self.found_binary = found_binary
             log.info("Binary data found and extracted from rtf file.")
+        register_bestfit_codecs()
         escaped_rtf = encode_escaped_control_chars(non_binary_rtf)
         if is_logger_on("RTFDE.transform_logger") is True:
             log_transformations("Encoding Escaped Rtf")
@@ -116,8 +118,12 @@ Once you have loaded in the raw rtf this function will set the properties contai
             self.parse_rtf(escaped_rtf)
         except UnexpectedInput as _e:
             raise MalformedEncapsulatedRtf(f"Malformed encapsulated RTF discovered:") from _e
-        Decoder = TextDecoder()
-        Decoder.update_children(self.full_tree)
+        font_table = get_parsed_font_table(self.full_tree)
+        codec_map = build_hexarray_codec_map(self.full_tree.children,
+                                             font_table,
+                                             prep_unicode)
+        new_transformer = RTFTextTransformer()
+        self.full_tree = new_transformer.transform(self.full_tree)
         self.get_doc_tree()
         self.validate_encapsulation()
 

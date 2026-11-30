@@ -17,13 +17,16 @@ import re
 from collections import namedtuple
 from typing import Union, Any, List, Tuple, Dict
 
+from lark import Discard
 from lark.lexer import Token
 from lark.tree import Tree
+from lark.visitors import Transformer_NonRecursive
 
 from RTFDE.exceptions import MalformedRtf
 from RTFDE.utils import is_codeword_with_numeric_arg
 from RTFDE.utils import flatten_tree_to_string_array
 from RTFDE.utils import log_text_extraction, is_logger_on
+from RTFDE.utils import log_font_decoding
 from RTFDE.oleimports import CODEPAGE_TO_CODEC, codepage2codec
 
 import logging
@@ -129,10 +132,11 @@ Returns:
     deff_gen = tree.scan_values(
         lambda v: is_codeword_with_numeric_arg(v, b'\\deff')
     )
-    deff_options = list(deff_gen)
+    # We just want the first \\deffN. It shouldn't be set multiple times.
+    deff = next(deff_gen, None)
+    if deff is None:
+        return None
     try:
-        # We just want the first \\deffN. It shouldn't be set multiple times.
-        deff = deff_options[0]
         deff_num = deff.value[5:]
         return b'\\f' + deff_num
     except IndexError:
@@ -195,9 +199,11 @@ Args:
 
 Returns:
     The name of the codec in the Python codec registry. Used as the name for enacoding/decoding.
+
+    # https://svn.python.org/projects/python/trunk/Lib/encodings/aliases.py
 """
     text_codec = codepage2codec(codepage_num)
-    log.debug('Found python codec corresponding to code page {0}: {1}'.format(codepage_num, text_codec))
+    log_font_decoding('Found python codec corresponding to code page {0}: {1}'.format(codepage_num, text_codec))
     return text_codec
 
 
@@ -612,7 +618,7 @@ def get_bytes_from_hex_encoded(item):
     hex_bytes = bytes.fromhex(hexstring.decode())
     return hex_bytes
 
-def decode_hex_char(item, codec):
+def decode_hex_char(item: bytes, codec: str) -> bytes:
     """Decode a bytes object using a specified codec.
 
     item (bytes): A bytes object.
@@ -630,137 +636,95 @@ def decode_hex_char(item, codec):
     return decoded
 
 
-class TextDecoder:
+def prep_unicode(children: List[Token], ucbc: int = 1, use_AA_on_DC: bool = False):
+    """
+    ucbc: (int) The initial Unicode Character Byte Count. Does not need to be set unless you are only providing a RTF snippet which does not contain the RTF header which sets the  information. A default of 1 should be assumed if no \\uc keyword has been seen in the current or outer scopes.
+    use_AA_on_DC: (bool) use_ASCII_alternatives_on_unicode_decode_failure - If we encounter errors when decoding unicode chars we will use the ASCII alternative since that's what they are included for.
+    """
+    if includes_unicode_chars(children):
+        # Clean out all replacement chars
+        # log_text_extraction("Prepping Unicode Chars:" + repr(children))
+        children, ascii_map = remove_unicode_replacements(children,
+                                                          byte_count=ucbc)
+        # log_text_extraction("===\nCHILD:" + repr(children))
+        # log_text_extraction("===\nASCII:" + repr(ascii_map))
+        # Merge all surrogate pairs
+        children = merge_surrogate_chars(children,
+                                         ascii_map,
+                                         use_AA_on_DC)
+        # log_text_extraction("Replaced Unicode Chars With: " + repr(children))
+    return children
 
-    def __init__(self, keep_fontdef=False,
-               initial_byte_count=None, use_ASCII_alternatives_on_unicode_decode_failure=False):
-        """
-        keep_fontdef: (bool) If False (default), will remove fontdef's from object tree once they are processed.
-        initial_byte_count: (int) The initial Unicode Character Byte Count. Does not need to be set unless you are only providing a RTF snippet which does not contain the RTF header which sets the  information.
-        use_ASCII_alternatives_on_unicode_decode_failure: (bool) If we encounter errors when decoding unicode chars we will use the ASCII alternative since that's what they are included for.
 
-        """
+def get_parsed_font_table(obj: Tree):
+    """
+    obj (Tree): A lark Tree object. Should be the DeEncapsulator.full_tree.
+    """
+    raw_fonttbl = get_font_table(obj.children[1])
+    parsed_font_table = parse_font_tree(raw_fonttbl)
+    log_font_decoding(f"DEFAULT FONT TABLE FOUND (RAW): {raw_fonttbl}")
+    log_font_decoding(f"DEFAULT FONT TABLE FOUND (PARSED): {parsed_font_table}")
+    return parsed_font_table
+
+def build_hexarray_codec_map(root_children, font_table, prep_unicode_fn, use_AA_on_DC=False):
+    """Maps id(hexarray_node) -> active font codec in exact left-to-right RTF order.
+
+    use_AA_on_DC: (bool) use_ASCII_alternatives_on_unicode_decode_failure - If we encounter errors when decoding unicode chars we will use the ASCII alternative since that's what they are included for.
+    """
+    font_stack = []
+    codec_map = {}
+    default_font_id = b'\\f0'
+    # Stack holds: [iterator_over_children, font_id_for_this_scope]
+    stack = [[iter(prep_unicode_fn(root_children, use_AA_on_DC=use_AA_on_DC)), default_font_id]]
+    while stack:
+        # log_font_decoding(f"Using stack {[[x for x in i] for i in stack]}, of font_stack {font_stack}")
+        it, current_font_id = stack[-1]
+        try:
+            item = next(it)
+        except StopIteration:
+            stack.pop()
+            continue
+        if is_font_number(item):
+            stack[-1][1] = item.value.strip()
+            log_font_decoding(f"Adding font {item.value.strip()} to stack")
+        elif is_hexarray(item):
+            if current_font_id is None:
+                raise ValueError("Hex array encountered with no active/default font")
+            log_font_decoding(f"Decoding using font stack {font_table[current_font_id].codec}")
+            log_font_decoding(f"Hexarray: {[i for i in item.children]}")
+            # Add font array to end of hexarray to be handled by RTFTextTransformer
+            item.children.append(font_table[current_font_id].codec)
+        elif isinstance(item, Tree):
+            # Children need to be replaced on item to make sure changes are saved.
+            item.children = prep_unicode_fn(item.children, use_AA_on_DC=use_AA_on_DC)
+            stack.append([iter(item.children), current_font_id])
+    return codec_map
+
+class RTFTextTransformer(Transformer_NonRecursive):
+    def __init__(self, keep_fontdef=False):
+        super().__init__(visit_tokens=True)
         self.keep_fontdef = keep_fontdef
-        self.ucbc = initial_byte_count
-        self.use_ASCII_alternatives_on_unicode_decode_failure = use_ASCII_alternatives_on_unicode_decode_failure
 
-        # Font table values set set_font_info
-        self.default_font = None
-        self.font_stack = []
-        self.font_table = {}
+    def UNICODE(self, token):
+        """Decode Unicode tokens."""
+        return unicode_escape_to_chr(token.value).encode()
 
-
-    def set_font_info(self, obj: Tree):
-        """
-
-        obj (Tree): A lark Tree object. Should be the DeEncapsulator.full_tree.
-        """
-        self.default_font = get_default_font(obj)
-        self.font_stack = [self.default_font]
-        raw_fonttbl = get_font_table(obj.children[1])
-        self.font_table = parse_font_tree(raw_fonttbl)
-        if is_logger_on("RTFDE.text_extraction") is True:
-            log_text_extraction(f"FONT TABLE FOUND: {raw_fonttbl}")
-
-
-    def update_children(self, obj: Tree):
-        """
-
-        obj (Tree): A lark Tree object. Should be the DeEncapsulator.full_tree.
-        """
-        # Reset font info
-        self.set_font_info(obj)
-        children = obj.children
-        obj.children = [i for i in self.iterate_on_children(children)]
-
-    def prep_unicode(self, children: List[Token]):
-        if includes_unicode_chars(children):
-            # Clean out all replacement chars
-            # log_text_extraction("Prepping Unicode Chars:" + repr(children))
-            children, ascii_map = remove_unicode_replacements(children,
-                                                              byte_count=self.ucbc)
-            # print("===\nCHILD:" + repr(children))
-            # print("===\nASCII:" + repr(ascii_map))
-            # Merge all surrogate pairs
-            children = merge_surrogate_chars(children,
-                                             ascii_map,
-                                             self.use_ASCII_alternatives_on_unicode_decode_failure)
-            # print("FINAL CHILDREN")
-            # log_text_extraction("Replaced Unicode Chars With: " + repr(children))
-        return children
-
-    def iterate_on_children(self, children): # Children should be 'List[Union[Token,Tree]]' but lark's Tree typing is defined badly.
-        set_fonts = []
-        if is_logger_on("RTFDE.text_extraction") is True:
-            log_text_extraction("Starting to iterate on text extraction children...")
-            log_text_extraction("PREP-BEFORE: "+repr(children))
-        children = self.prep_unicode(children)
-        if is_logger_on("RTFDE.text_extraction") is True:
-            log_text_extraction("PREP-AFTER: "+repr(children))
-
-        for item in children:
-            if is_font_number(item): # Font Definitions
-                self.font_stack.append(item.value.strip())
-                set_fonts.append(item.value)
-                if self.keep_fontdef is True:
-                    yield item
-            elif is_unicode_encoded(item): # Unicode Chars
-                decoded = unicode_escape_to_chr(item.value).encode()
-                # Convert into STRING token
-                decoded_tok = Token('STRING',
-                                    decoded,
-                                    start_pos=item.start_pos,
-                                    end_pos=item.end_pos,
-                                    line=item.line,
-                                    end_line=item.end_line,
-                                    column=item.column,
-                                    end_column=item.end_column)
-                if is_logger_on("RTFDE.text_extraction") is True:
-                    log_text_extraction(f"UNICODE TOKEN {item}: {decoded_tok}")
-                yield decoded_tok
-            # Decode a hex array
-            elif is_hexarray(item):
-                _hex_start_pos = None
-                _hex_end_pos = None
-                _hex_start_line = None
-                _hex_end_line = None
-                _hex_start_column = None
-                _hex_end_column = None
-                base_bytes = None
-                for hexchild in item.children:
-                    if base_bytes is None:
-                        # Set defaults for decoding tree
-                        _hex_start_pos = hexchild.start_pos
-                        _hex_end_pos = hexchild.end_pos
-                        _hex_start_line = hexchild.line
-                        _hex_end_line = hexchild.end_line
-                        _hex_start_column = hexchild.column
-                        _hex_end_column = hexchild.end_column
-                        base_bytes = get_bytes_from_hex_encoded(hexchild.value)
-                    else:
-                        _hex_end_pos = hexchild.end_pos
-                        _hex_end_line = hexchild.end_line
-                        _hex_end_column = hexchild.end_column
-                        base_bytes += get_bytes_from_hex_encoded(hexchild.value)
-                current_fontdef = self.font_table[self.font_stack[-1]]
-                current_codec = current_fontdef.codec
-                decoded_hex = decode_hex_char(base_bytes, current_codec)
-                # We are replacing a Tree. So, need item.data to access it's info token
-                decoded_hex_tok = Token('STRING',
-                                        decoded_hex,
-                                        start_pos=_hex_start_pos,
-                                        end_pos=_hex_end_pos,
-                                        line=_hex_start_line,
-                                        end_line=_hex_end_line,
-                                        column=_hex_start_column,
-                                        end_column=_hex_end_column)
-                yield decoded_hex_tok
-            elif isinstance(item, Tree):
-                # Run this same function recursively on nested trees
-                item.children = [i for i in self.iterate_on_children(item.children)]
-                yield item
-            else:
-                yield item
-        for i in set_fonts:
-            # Remove all fonts defined while in this group
-            self.font_stack.pop()
+    def hexarray(self, children):
+        log_font_decoding(f"Children w/ codec attached: {children}")
+        codec = children.pop()  # removal of the appended codec string
+        log_font_decoding(f"Decoding hexarray with codec {codec}")
+        first = children[0]
+        last = children[-1]
+        base_bytes = b"".join(get_bytes_from_hex_encoded(c.value) for c in children)
+        log_font_decoding(f"hex array to decode: {base_bytes}")
+        decoded_hex = decode_hex_char(base_bytes, codec)
+        return Token(
+            "STRING",
+            decoded_hex,
+            start_pos=first.start_pos,
+            end_pos=last.end_pos,
+            line=first.line,
+            end_line=last.end_line,
+            column=first.column,
+            end_column=last.end_column,
+        )

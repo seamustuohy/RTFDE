@@ -14,13 +14,14 @@ import warnings
 
 from RTFDE.transformers import RTFCleaner
 from lark.lexer import Token
+from tests.base_test import BaseUnitTest
 
-
-class TestUnicodeControlWords(unittest.TestCase):
+class TestUnicodeControlWords(BaseUnitTest):
     """Test Unicode character preservation in RTF control words"""
 
     def setUp(self):
         """Set up test fixtures"""
+        super().setUp()
         self.transformer = RTFCleaner()
 
     def test_no_syntax_warnings(self):
