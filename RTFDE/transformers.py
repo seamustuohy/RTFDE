@@ -137,6 +137,10 @@ This is the final string combination. """
                 pass
             else:
                 _new_children.append(i)
+        try:
+            joined = b"".join(_new_children)
+        except:
+            print(_new_children)
         return b"".join(_new_children)
 
     def document(self, args: List) -> bytes:
@@ -429,7 +433,6 @@ Returns:
         start_buffer = new_bytes["end_pos"]
     new_raw += raw_rtf[start_buffer:]
     return (new_raw, found_bytes)
-
 
 def transform_based_on_content_type(content, content_type):
     if content_type == "html":

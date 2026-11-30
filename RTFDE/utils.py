@@ -143,6 +143,16 @@ def log_text_extraction(data):
     if logger.level == logging.DEBUG:
         logger.debug(data)
 
+def log_font_decoding(data):
+    """Log transform logging only if RTFDE.transform_logger set to debug.
+    """
+    if is_logger_on("RTFDE.font_decoding") is not True:
+        return
+    logger = logging.getLogger("RTFDE.font_decoding")
+    if logger.level == logging.DEBUG:
+        logger.debug(data)
+
+
 def log_htmlrtf_stripping(data: Token):
     """Log HTMLRTF Stripping logging only if RTFDE.HTMLRTF_Stripping_logger set to debug.
 

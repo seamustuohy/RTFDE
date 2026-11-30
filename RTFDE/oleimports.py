@@ -40,6 +40,7 @@
 # Copied from oletools.codepages
 
 import codecs
+from RTFDE.utils import log_font_decoding
 
 CODEPAGE_TO_CODEC = {
     37: 'cp037',
@@ -47,11 +48,25 @@ CODEPAGE_TO_CODEC = {
     709: 'arabic', # not found: Arabic (ASMO-449+, BCON V4) => arabic = iso-8859-6
     710: 'arabic', # not found: Arabic - Transparent Arabic => arabic = iso-8859-6
     870: 'latin2', # IBM EBCDIC Multilingual/ROECE (Latin 2); IBM EBCDIC Multilingual Latin 2
+    874: 'x-bestfit-cp874',
+    932: 'x-bestfit-cp932',
+    936: 'x-bestfit-cp936',
+    949: 'x-bestfit-cp949',
+    950: 'x-bestfit-cp950',
     1047: 'latin1', # IBM EBCDIC Latin 1/Open System
     1141: 'cp273', # IBM EBCDIC Germany (20273 + Euro symbol); IBM EBCDIC (Germany-Euro)
     1200: 'utf_16_le', # Unicode UTF-16, little endian byte order (BMP of ISO 10646); available only to managed applications
     1201: 'utf_16_be', # Unicode UTF-16, big endian byte order; available only to managed applications
-
+    1250: 'x-bestfit-cp1250',
+    1251: 'x-bestfit-cp1251',
+    1252: 'x-bestfit-cp1252',
+    1253: 'x-bestfit-cp1253',
+    1254: 'x-bestfit-cp1254',
+    1255: 'x-bestfit-cp1255',
+    1256: 'x-bestfit-cp1256',
+    1257: 'x-bestfit-cp1257',
+    1258: 'x-bestfit-cp1258',
+    1361: 'x-bestfit-cp1361',
     10000: 'mac-roman',
     10001: 'shiftjis',  # not found: 'mac-shift-jis',
     10002: 'big5',      # not found: 'mac-big5',
@@ -93,21 +108,22 @@ CODEPAGE_TO_CODEC = {
     65001: 'utf8',
 }
 
-def codepage2codec(codepage_num: int) -> str:
+def codepage2codec(codepage_num: int, codepage_transformer: dict = CODEPAGE_TO_CODEC) -> str:
     """
     convert a codepage number to a Python codec.
     If the corresponding codec cannot be found, returns "utf8" by default.
 
     :param codepage: int, code page number
+    :param codepage_transformer: dict, codepage, codec_name pairs.
     :return: str, Python codec name
     """
-    if codepage_num in CODEPAGE_TO_CODEC:
-        codec = CODEPAGE_TO_CODEC[codepage_num]
+    if codepage_num in codepage_transformer:
+        codec = codepage_transformer[codepage_num]
     else:
         codec = 'cp%d' % codepage_num
     try:
         codecs.lookup(codec)
     except LookupError:
-        #log.error('Codec not found for code page %d, using UTF-8 as fallback.' % codepage)
+        log_font_decoding(f'Codec not found for code page {codepage}, using UTF-8 as fallback.')
         codec = 'utf8'
     return codec

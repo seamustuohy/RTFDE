@@ -14,12 +14,15 @@ from RTFDE.exceptions import MalformedRtf, MalformedEncapsulatedRtf, NotEncapsul
 from RTFDE.deencapsulate import DeEncapsulator
 from RTFDE.utils import encode_escaped_control_chars
 from RTFDE.text_extraction import get_python_codec
-from RTFDE.text_extraction import TextDecoder
+# from RTFDE.text_extraction import TextDecoder
 
 from tests.test_utils import DATA_BASE_DIR
 from lark import logger as lark_logger
 
-class TestParseRtf(unittest.TestCase):
+from tests.base_test import BaseUnitTest
+
+# class TestParseRtf(unittest.TestCase):
+class TestParseRtf(BaseUnitTest):
     """Test proper parsing of RTF files
 
 Ensure that:
@@ -368,7 +371,7 @@ Ensure that:
                                           expect_error=MalformedEncapsulatedRtf,
                                           name="multiple FROM headers means malformed")
 
-    def test_parse_tilde_control_chars(self):
+    def test_parse_tilde_control_chars_break(self):
         """Correctly parse control chars
         """
         path =  join(DATA_BASE_DIR,
@@ -377,9 +380,37 @@ Ensure that:
         if path is not None:
             with open(path, 'rb') as fp:
                 rtf = fp.read()
+        # self.enable_named_debug_logging("RTFDE.font_decoding")
         self.check_deencapsulate_validity(rtf,
                                           expect_error=None,
+                                          print_error=True,
                                           name="Parse the tilde the \~ command char.")
+        # self.disable_named_debug_logging("RTFDE.font_decoding")
+
+    def test_parse_tilde_control_chars(self):
+        """Correctly parse control chars
+        """
+        template_path =  join(DATA_BASE_DIR,
+                              "rtf_parsing",
+                              "small_template.rtf")
+
+        tilde_text = b"{\\*\\htmltag64 <p>Hello\\~world</p>}"
+        tilde_text += b'\\n{\\*\\htmltag0 <p class="MsoNormal"><o:p>}\\pard\\plain\\htmlrtf{\\f2\\lang2057\\fs22\\htmlrtf0\\~{\\*\\htmltag0 </o:p></P>}\\htmlrtf}'
+        tilde_text += b'''\\n\\htmlrtf{\\field{\\*\\fldinst HYPERLINK "https://www.linkedin.com/in//" }{\\fldrslt
+{\\f3\\lang2057\\cf7\\fs18\\b\\ul\\htmlrtf0 Connect\\~{\\*\\htmltag0 </Span>}\\htmlrtf}\\htmlrtf0{\\*\\htmltag0 </B></A>}\\htmlrtf}}'''
+
+        rtf = self.replace_text_in_template(template_path,
+                                            tilde_text,
+                                            rep_str=b'REPLACE_ME')
+        self.check_deencapsulate_validity(rtf,
+                                          expect_error=None,
+                                          print_error=True,
+                                          name="Parse the tilde the \~ command char.")
+        output = DeEncapsulator(rtf)
+        output.deencapsulate()
+        correct_text = b'<p>Hello&nbsp;world</p><p class="MsoNormal"><o:p>&nbsp;</o:p></P>Connect&nbsp;</Span></B></A>'
+        self.assertEqual(correct_text, output.html)
+
 
     def test_parse_spaces_in_own_groups(self):
         """Correctly parse spaces when in their own groups
@@ -462,6 +493,27 @@ Ensure that:
         txt_count = output.text.count(b'\xc2\xa0')
         self.assertEqual(3, txt_count)
 
+
+    def test_heavily_nested(self):
+        """ check that heavily nested rtf's don't crash."""
+        # # message-nopii.rtf is WAY too large
+        # # It is useful for identifying recursive iterators to be removed eventually though.
+        # path =  join(DATA_BASE_DIR,
+        #                   "rtf_parsing",
+        #                   "message-nopii.rtf")
+        path =  join(DATA_BASE_DIR,
+                          "rtf_parsing",
+                          "recurse_table.rtf")
+        if path is not None:
+            with open(path, 'rb') as fp:
+                rtf = fp.read()
+        # self.assertEqual('TODO Implement test here again', None)
+        self.check_deencapsulate_validity(rtf,
+                                          expect_error=None,
+                                          print_error=True,
+                                          name="Test parse highly nested.")
+
+
     def debug_error(self, err):
         print("FOUND ERROR")
         # print(dir(err))
@@ -485,50 +537,12 @@ Ensure that:
         print("FOUND ERROR DONE")
         return True
 
-    def replace_text_in_template(self, path, replacement,
-                            rep_str=b"REPLACE_FROM_HEADER_HERE",
-                            string=None):
-        if path is not None:
-            with open(path, 'rb') as fp:
-                raw_rtf = fp.read()
-        else:
-            raw_rtf = string
-        rep_rtf = raw_rtf.replace(rep_str, replacement)
-        return rep_rtf
-
     def run_parsing(self, rtf):
         output = DeEncapsulator(rtf)
         escaped_rtf = encode_escaped_control_chars(output.raw_rtf)
         output.parse_rtf(escaped_rtf)
         output.get_doc_tree()
         return output
-
-    def check_deencapsulate_validity(self, data,
-                                     expect_error=None,
-                                     name="test",
-                                     print_error=False):
-        """Helper to check if a test input raises or doesn't raise an error."""
-        found_error = None
-        try:
-            output = DeEncapsulator(data)
-            output.deencapsulate()
-        except Exception as _e:
-            found_error = _e
-            if print_error is True:
-                import traceback
-                traceback.print_exception(type(found_error),
-                                          found_error,
-                                          found_error.__traceback__)
-        # output.deencapsulate()
-        if expect_error is not None:
-            if found_error is None:
-                self.fail("Expected {} but DeEncapsulator finished without error on {}.".format(expect_error, name))
-            if not isinstance(found_error, expect_error):
-                self.fail('Unexpected error {} from DeEncapsulator for {}.'.format(found_error, name))
-        else:
-            if found_error is not None:
-                self.fail('Error {} raised by DeEncapsulator for {}, But, it should not have raised an error.'.format(type(found_error), name))
-
 
 # just in case somebody calls this file as a script
 if __name__ == '__main__':

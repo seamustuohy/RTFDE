@@ -15,6 +15,7 @@ from lark.exceptions import UnexpectedToken
 from tests.test_utils import DATA_BASE_DIR
 
 from html.parser import HTMLParser
+from tests.base_test import BaseUnitTest
 
 class ExtractHTMLText(HTMLParser):
     text = ""
@@ -26,7 +27,7 @@ class ExtractHTMLText(HTMLParser):
         # Remove to ignore whitespace differences
         # self.text = ' '.join(self.text.split())
 
-class TestPrivateMsgTestCases(unittest.TestCase):
+class TestPrivateMsgTestCases(BaseUnitTest):
     """Test against a private folder full of RTF files exported from .msg files.
 
     This test will run against whatever path is set in the RTFDE_PRIVATE_MSG_FOLDER environment variable. If you do not set this environment variable this test will look for .rtf files in the `tests/test_data/personal_rtf_test_files` folder. If it finds none there it will exit without any error.
@@ -88,7 +89,7 @@ class TestPrivateMsgTestCases(unittest.TestCase):
                                          msg=f"\nFailed comparing personal test file: {html_filename}")
 
 
-class TestBinaryData(unittest.TestCase):
+class TestBinaryData(BaseUnitTest):
     """Test binary data in RTF files."""
 
     def test_encoded_bytes_stay_encoded_character(self):
@@ -183,7 +184,7 @@ class TestBinaryData(unittest.TestCase):
             raw_rtf = fp.read()
         return raw_rtf
 
-class TestTextCleanDeEncapsulate(unittest.TestCase):
+class TestTextCleanDeEncapsulate(BaseUnitTest):
     """ Test minimal deviation of original and de-encapsulated plain text content.
 
     After de-encapsulation, the plain text should differ only minimally from the original plain text content."""
@@ -233,7 +234,7 @@ class TestTextCleanDeEncapsulate(unittest.TestCase):
 
 
 
-class TestTextDecoding(unittest.TestCase):
+class TestTextDecoding(BaseUnitTest):
     """Test text decoding code"""
 
     def test_theta(self):
@@ -349,18 +350,29 @@ class TestTextDecoding(unittest.TestCase):
         self.assertEqual(correct_repr, rtf_obj.content)
 
     def test_windows_950_codec(self):
-        """Windows 950 codec's currently fail. Ensure that they still fail in tests so we can identify when the underlying libraries fix this.
+        """Implement proper windows 950 codec support
 
         https://github.com/seamustuohy/RTFDE/issues/19
         """
-        rtf_path = join(DATA_BASE_DIR, "rtf_parsing", "windows_950.rtf")
-        # Word successfully parses this, showing "Hello" followed by a space then a single character, though it's either one it doesn't know how to render or is meant to look like a box.
-        original_body = "Hello ??" # TODO: Fix once we know what the char is.
+        def escape_unicode(data):
+            return data.decode('unicode_escape')
+        rtf_path = join(DATA_BASE_DIR, "rtf_parsing", "windows_950_02.rtf")
+        orig_unicode = [
+            escape_unicode(b'\\u4e00'),
+            escape_unicode(b'\\uf0b7'),
+            escape_unicode(b'\\uf050')
+        ]
+        original_body = f'Normal DBCS test: {orig_unicode[0]}\nWindows-950 EUDC test: {orig_unicode[1]} {orig_unicode[2]}\n'.encode('utf-8')
+
         with open(rtf_path, 'rb') as fp:
             raw_rtf = fp.read()
+            # self.enable_named_debug_logging("RTFDE.font_decoding")
+            # self.enable_named_debug_logging("RTFDE.text_extraction")
             rtf_obj = DeEncapsulator(raw_rtf)
-            with self.assertRaises(UnicodeDecodeError):
-                rtf_obj.deencapsulate()
+            rtf_obj.deencapsulate()
+            self.assertEqual(original_body, rtf_obj.html)
+            # self.disable_named_debug_logging("RTFDE.font_decoding")
+            # self.disable_named_debug_logging("RTFDE.text_extraction")
 
     def test_font_table_variation(self):
         from RTFDE.text_extraction import get_font_table,parse_font_tree
@@ -386,11 +398,6 @@ class TestTextDecoding(unittest.TestCase):
         # \\fcharset204 == codepage 1251
         self.assertEqual(font_table[b'\\f2'].codepage, 1251)
 
-    def test_text_decoder(self):
-        # TODO
-        from RTFDE.text_extraction import TextDecoder
-        pass
-
     def test_default_font(self):
         from RTFDE.text_extraction import get_default_font
         raw_rtf = self.get_small_template()
@@ -406,8 +413,6 @@ class TestTextDecoding(unittest.TestCase):
         rtf_obj = self.deencapsulate_string(new_rtf)
         self.assertEqual(get_default_font(rtf_obj.full_tree),
                          b'\\f0')
-
-
 
 
     def test_codepage_num_from_charset(self):
